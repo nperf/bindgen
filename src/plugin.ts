@@ -1,0 +1,82 @@
+import type { Binding, Location, Numeric } from './model.js'
+
+// A C declaration, before choosing a representation for any target language.
+export interface CFunction {
+  name: string
+  signature: string
+  returns: string
+  parameters: { name: string; type: string }[]
+  location: Location
+  documentation?: string
+}
+
+export type Size =
+  | number
+  | string
+  | { min: [Size, Size] }
+  | { add: [Size, Size] }
+  | { multiply: [Size, Size] }
+  | { divide: [Size, number] }
+  | { when: string; equals: number; then: Size; otherwise: Size }
+  | { read: string }
+
+// A buffer holds count blocks of width contiguous elements each, stride apart.
+export interface Extent {
+  count: Size
+  width?: Size
+  stride?: Size
+  components?: number
+  values?: { min: number; max: Size }
+}
+/** Synchronous on the calling thread unless async is set. */
+export interface CallbackRule {
+  /** Name of the outer void * passed back by C, if present. */
+  context?: string
+  async?: {
+    mode: 'once' | 'retained'
+    /** Native unregistration function accepting the returned registration ID. */
+    cancel?: string
+    /** Registration result indicating that no subscription was created. */
+    failure?: number
+    /** Immediate C return value independent of the deferred JS notification. */
+    reply?: number | { argument: number }
+    /** Nonblocking queue size. Overflow drops the newest notification. */
+    capacity?: number
+  }
+  nullable?: boolean
+  /** Native return value on a JS exception. Defaults to 1 for int callbacks. */
+  abort?: number
+  /** Zero-based callback string-vector argument -> count argument. */
+  arrays?: Record<number, number>
+}
+export interface ParameterRule {
+  callback?: CallbackRule
+  /** One writable scalar or a borrowed const char ** result. */
+  out?: boolean
+  /** Supply a native int or NULL without exposing a JS argument. */
+  fixed?: number | null
+  name?: string
+  element?: Numeric
+  min?: number
+  values?: number[] | string[]
+}
+export interface FunctionRule {
+  family?: string
+  parameters?: Record<string, ParameterRule>
+  buffers?: Record<string, Extent>
+  comparisons?: [Size, '<' | '<=', Size][]
+  numberResult?: boolean
+}
+export interface BuildOptions {
+  includeDirs?: string[]
+  libraryDirs?: string[]
+  link?: string[]
+  defines?: string[]
+  frameworks?: string[]
+}
+export interface Plugin extends BuildOptions {
+  name: string
+  symbols: string[]
+  describe?(fn: CFunction): FunctionRule
+  emit?(functions: readonly Binding[]): { js: string; types: string }
+}

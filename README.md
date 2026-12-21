@@ -1,0 +1,165 @@
+# @nperf/bindgen
+
+Generate synchronous Node-API addons, ES modules and TypeScript declarations from C headers. Clang reads the declarations. Consumer projects supply their own headers, link settings and rules for C semantics that a prototype cannot express.
+
+## Run the standalone example
+
+Use Node 24, Clang and Node development headers on a 64-bit LP64 system. Set `CLANG` or `NODE_INCLUDE` to override discovery. The generator has no runtime npm dependencies.
+
+```sh
+npm ci
+npm test
+node dist/build.js generate examples/build --config examples/bindgen.config.ts
+cd examples
+node --import @nperf/bindgen/register demo.js
+node --import @nperf/bindgen/register headers.ts
+```
+
+The first example prints 42 using a list of exports in `math.bindgen` that resolves to the adjacent `build/index.js`. The second imports `kernels.h` directly and scales a typed array in place. From a consumer with the generator installed, run `tsc --runExternalCode`. The TypeScript 7.1 content mapper in [examples/tsconfig.json](examples/tsconfig.json) analyzes the same declarations without compiling the addon.
+
+For a one-off build from the repository root, skip the config file entirely.
+
+```sh
+node dist/build.js build/kernels --header examples/kernels.h \
+  --source examples/kernels.c --span scale.x=n,stride --span sum.x=n
+```
+
+Append function names or quoted prefix patterns like `'sum*'` to select symbols. Repeat `--include` for header search paths and `--link` for libraries. Output includes `index.js`, `index.d.ts`, `bindings.node`, generated C, package metadata and `abi.json`. Use a separate output directory for each target.
+
+## Write a consumer
+
+Install the generator with `npm install -D @nperf/bindgen`. Put `bindgen.config.ts` at the project root and run `npx bindgen generate build`. Relative paths resolve from the config file. A simple project can use [spans alone](examples/bindgen.config.ts). For a reusable plugin, export an object implementing [Plugin](src/plugin.ts) from your own package.
+
+```ts
+import { defineLibrary, type Plugin } from '@nperf/bindgen'
+
+const samples: Plugin = {
+  name: 'samples',
+  symbols: ['sum', 'scale'],
+  describe(fn) {
+    const stride = fn.name === 'scale' ? 'stride' : 1
+    return { buffers: { x: { count: 'n', stride } } }
+  },
+}
+
+export default defineLibrary({
+  headers: ['kernels.h'],
+  sources: ['kernels.c'],
+  plugins: [samples],
+})
+```
+
+- `symbols` selects declarations, including those from transitive headers. Two plugins cannot claim the same symbol. Without plugins the default selection covers declarations in the specified headers. Use `include` to narrow the selection.
+- `describe` receives the C signature and parameters. It can name arguments, specify allowed values, describe buffer layouts and compare dimensions. A buffer contains `count` blocks of `width` elements spaced `stride` apart. Dimensions can refer to scalar arguments or read a length pointer with `{ read: 'capacity' }`.
+- `emit` can add matching JavaScript helpers and declarations for the selected bindings. Set `generate.convenience` to false for just the native functions.
+- `includeDirs`, `libraryDirs`, `link`, `defines` and `frameworks` are combined from plugins and the project. A config can export an array of uniquely named libraries.
+- For programmatic builds use `prepare(config)`, `analyze(plan)`, `typescript(ir)` and `build(plan, outputDirectory)`. The CLI, runtime hook and editor mapper use the same analysis.
+
+Run direct header imports from the project root with the mapper's tsconfig beside the bindgen config. The hook caches native builds under `node_modules/.cache/bindgen` or `BINDGEN_CACHE`. Cache keys include preprocessed inputs, generator code, compiler, platform and resolved plugin output. Plugin analysis still runs on warm imports. Only run trusted configs and native code.
+
+## Asynchronous and retained callbacks
+
+Use `callback.async` when C can call back after registration returns or from a native thread. Each registration returns an object with a read-only native `result` and an idempotent `cancel(): boolean` method. Keep the subscription so you can release it. Dropping the JS object does **not** unsubscribe. Active subscriptions keep Node running.
+
+For example, consider this API.
+
+```c
+unsigned int listen(void (*notify)(void *, int, const char *), void *data);
+void unsubscribe(unsigned int registration);
+```
+
+Select `listen` in the plugin and return the following rule from `describe`. The unregistration declaration must be visible to Clang even if you leave it out of the exported symbols.
+
+```ts
+import type { FunctionRule } from '@nperf/bindgen'
+
+const rule: FunctionRule = {
+  parameters: {
+    notify: {
+      callback: {
+        context: 'data',
+        async: {
+          mode: 'retained',
+          cancel: 'unsubscribe',
+          failure: 0,
+          capacity: 64,
+        },
+      },
+    },
+  },
+}
+```
+
+```ts
+const subscription = listen((code, message) => console.log(code, message))
+// When finished, unsubscribe and discard queued events.
+subscription.cancel()
+```
+
+- **Lifetime.** Use `once` when the native API completes after a single notification. The binding releases its registration before invoking JS. Use `retained` for repeated events. This requires a cancellation function that takes the returned signed or unsigned 32-bit ID. A one-shot function can also return void and omit cancellation if the native operation completes independently.
+- **Cancellation.** The first successful cancellation returns true. Later calls return false. Queued and late events are ignored. If no native cancellation function is configured, cancellation only suppresses delivery. Worker teardown releases active subscriptions. Native code must stop using the generated function pointer before the addon unloads.
+- **Threading.** C must pass back the supplied opaque `void *` unchanged. The wrapper copies numeric values and nullable NUL-terminated strings before enqueueing. LP64 long and long long values arrive as bigint. JavaScript runs on the registering Node environment through a [Node-API thread-safe function](https://nodejs.org/api/n-api.html#asynchronous-thread-safe-function-calls). Registration does not support borrowed buffers, strings, handles or output pointers.
+- **Return values.** For integer callbacks, configure `reply` as a native constant or `{ argument: 2 }` to immediately echo the third C callback parameter. JavaScript runs later and its return value is ignored. Use a synchronous callback when the C caller needs a decision from JS.
+- **Errors and backpressure.** A configured `failure` return value throws during registration. If JS throws during delivery the subscription is cancelled and Node receives the exception through its uncaught exception handler. The nonblocking queue holds 1024 pending events by default. A full queue drops the newest notification. Choose capacity for the workload and avoid this mode when lossless delivery is required.
+
+The sibling `bindgen-sdl` plugin demonstrates both modes with SDL3 timers. See [the callback tests](test/callbacks.test.js) for native fixtures covering data copying, cancellation and failure paths.
+
+## Synchronous callbacks and output pointers
+
+Use a plugin's `describe` method to specify the parts of a C declaration the compiler cannot infer. For example, given these declarations,
+
+```c
+int visit(int (*fn)(void *, int, const char **), void *data);
+int measure(double input, double *value, const char **label);
+```
+
+the following rules hide the context pointer and allocate the output slots in the generated wrapper.
+
+```ts
+import type { FunctionRule, Plugin } from '@nperf/bindgen'
+
+const visitor: Plugin = {
+  name: 'visitor',
+  symbols: ['visit', 'measure'],
+  describe(fn): FunctionRule {
+    if (fn.name === 'visit') {
+      return { parameters: {
+        fn: { callback: { context: 'data', arrays: { 2: 1 }, abort: 1 } },
+      } }
+    }
+    return { parameters: { value: { out: true }, label: { out: true } } }
+  },
+}
+```
+
+Call `visit((count, strings) => 0)` or destructure `const { result, value, label } = measure(42)`. The wrapper initializes outputs to zero or null and copies borrowed strings into JS. Check the native `result` before using outputs if the C API signals errors through its return value.
+
+- One inline or typedef callback per function is supported. In the default mode it must run synchronously on the calling thread. C must never store the callback or its context. Omit `context` for signatures without user data. Use `nullable: true` to allow a null callback.
+- Callback parameters can be int, unsigned int, float, double, nullable C strings or counted string vectors. `arrays` maps each string vector index to its count index, starting at zero and including any context. Strings and arrays are copied for each call. Callbacks return void or int32.
+- A JS exception stops further JS calls and is rethrown when C returns. An int callback returns `abort` to C on error (default 1). The wrapper prevents releasing a handle while a callback is using it. Callback functions cannot also borrow JS typed arrays or create owned handles.
+- Set `fixed: null` for a pointer that accepts NULL or `fixed: -1` for an int argument with a known sentinel. Fixed parameters are omitted from the JS signature.
+
+### Owned outputs
+
+For a factory declared as `int open_item(const char *name, Item **item)`, set the library's `handles` option to `[{ type: 'Item', create: 'open_item', out: 'item', destroy: 'close_item' }]`. The JS function returns the handle directly. A nonzero status throws after releasing any partial handle. Set `success` for an alternative success code. A null handle also throws. Omit `out` for a factory that returns `Item *` directly.
+
+The destructor must accept one handle, return void or int and consume the handle even if it reports an error. Explicit release invalidates the wrapper. Unreleased objects have a finalizer. See [the standalone C fixtures](test/callbacks.test.js) for complete examples.
+
+## Native boundary
+
+The generator supports fixed prototypes, numeric scalars, enums, typed arrays, flat numeric structs, UTF-8 strings and owned opaque handles. Strings passed into C are temporary and limited to 4095 bytes. Returned `const char *` values must be borrowed, NUL-terminated strings or null.
+
+Every numeric buffer needs an extent. Wrappers check nonempty ordinary typed arrays, lengths, strides and overlapping writable views. Dimensions and intermediate sizes are bounded by INT_MAX. The consumer must supply correct extent and lifetime rules. C functions must finish using borrowed arguments before returning.
+
+## Independent consumers
+
+The nperf monorepo and the standalone examples use `@nperf/bindgen` as a development dependency. Run `npm ci && npm test` from the consumer repository root with its native libraries installed.
+
+| Repository | Coverage |
+| --- | --- |
+| `nperf` | BLAS, LAPACK and FFT workspaces with Accelerate, OpenBLAS and FFTW providers |
+| `bindgen-zlib` | Six system zlib functions, checksums and compression with output length pointers |
+| `bindgen-sqlite` | 14 direct SQLite functions including database and statement outputs and row callbacks |
+| `bindgen-sdl` | Two direct SDL3 timer functions with one-shot and retained notifications from a native thread |
+
+The package root now exports the generator API. Import numerical functions from `@nperf/blas`, `@nperf/lapack` or `@nperf/fft` with a compatible provider installed.

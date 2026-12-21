@@ -1,0 +1,5 @@
+{
+  "compilerOptions": {"module":"NodeNext","strict":true,"noEmit":true,"types":[]},
+  "contentMappers": [{"package":"@nperf/bindgen","extensions":[".h"]}],
+  "files": ["headers.ts"]
+}

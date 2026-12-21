@@ -1,0 +1,58 @@
+{
+  "name": "@nperf/bindgen",
+  "version": "0.1.0",
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22.15"
+  },
+  "bin": {
+    "nperf-bindgen": "./dist/build.js",
+    "bindgen": "./dist/build.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./register": "./dist/register.js",
+    "./config": {
+      "types": "./dist/config.d.ts",
+      "default": "./dist/config.js"
+    }
+  },
+  "typescript": {
+    "contentMapper": {
+      "exec": [
+        "node",
+        "dist/mapper.js"
+      ],
+      "compilerOptions": [],
+      "extensions": [
+        ".bindgen",
+        ".h"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && cp src/native.h src/async.h dist/ && chmod +x dist/build.js",
+    "test": "npm run build && node --test test/*.test.js && tsc -p test",
+    "typecheck": "tsc --noEmit",
+    "prepack": "npm run build"
+  },
+  "files": [
+    "dist",
+    "examples/*.ts",
+    "examples/*.js",
+    "examples/*.bindgen",
+    "examples/*.h",
+    "examples/*.c",
+    "examples/tsconfig.json"
+  ],
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "^7.1.2"
+  }
+}
