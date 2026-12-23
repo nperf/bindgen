@@ -71,6 +71,8 @@ function hashLibraries(hash: Hash, link: string[]) {
 }
 
 export function cachedModule(config: Options) {
+  if (config.backend === 'wasm')
+    throw Error('Use bindgen generate for Wasm bindings')
   const plan = prepare(config)
   // Functions in configuration objects are not JSON-serializable. Hash the
   // resolved plugin output, including helper source and binding constraints.

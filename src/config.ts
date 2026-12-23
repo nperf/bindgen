@@ -17,14 +17,18 @@ export interface Library extends BuildOptions {
   }[]
   spans?: string[]
   plugins?: Plugin[]
-  backend?: 'node-api'
+  backend?: 'node-api' | 'wasm'
   generate?: { convenience?: boolean }
 }
 
 export function defineLibrary(options: Library): Library {
   if (!Array.isArray(options?.headers) || !options.headers.length)
     throw Error('Expected at least one header')
-  if (options.backend && options.backend !== 'node-api')
+  if (
+    options.backend &&
+    options.backend !== 'node-api' &&
+    options.backend !== 'wasm'
+  )
     throw Error('Unsupported backend')
   if (
     options.name &&

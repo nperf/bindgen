@@ -15,6 +15,7 @@ const reserved = new Set(
 function numericType(
   c: string,
   aliases: Map<string, string>,
+  wasm32: boolean,
 ): Numeric | undefined {
   const base = c
     .replace(/\b(const|restrict|__restrict)\b/g, '')
@@ -26,6 +27,8 @@ function numericType(
   if (type === 'double') return 'Float64'
   if (type === 'int') return 'Int32'
   if (type === 'unsigned int') return 'Uint32'
+  if (wasm32 && type === 'long') return 'Int32'
+  if (wasm32 && type === 'unsigned long') return 'Uint32'
   if (type === 'long' || type === 'long long') return 'BigInt64'
   if (type === 'unsigned long' || type === 'unsigned long long')
     return 'BigUint64'
@@ -42,6 +45,7 @@ export function bind(
   fn: CFunction,
   ast: Declarations,
   rule: FunctionRule = {},
+  wasm32 = false,
 ): Binding {
   const { name, signature, returns, documentation, location } = fn
   function fail(reason: string): never {
@@ -54,16 +58,16 @@ export function bind(
   )
   const nativeResult = ast.enums.has(returns)
     ? 'Int32'
-    : numericType(returns, ast.aliases)
+    : numericType(returns, ast.aliases, wasm32)
   const result = owner
     ? 'handle'
     : returns === 'void'
-    ? 'void'
-    : returns === 'const char *'
-    ? 'string'
-    : rule.numberResult && nativeResult
-    ? 'Float64'
-    : nativeResult
+      ? 'void'
+      : returns === 'const char *'
+        ? 'string'
+        : rule.numberResult && nativeResult
+          ? 'Float64'
+          : nativeResult
   if (
     !result ||
     (!owner && returns.includes('*') && result !== 'string') ||
@@ -87,7 +91,7 @@ export function bind(
     const id = policy?.name ?? original
     if (!/^[a-zA-Z_$][\w$]*$/.test(id)) fail('invalid parameter name ' + id)
     const param = reserved.has(id) ? '_' + id : id
-    const native = numericType(c, ast.aliases)
+    const native = numericType(c, ast.aliases, wasm32)
     if (
       policy?.element &&
       (c.split('*').length !== 2 || (native && native !== policy.element))

@@ -18,12 +18,16 @@ export function prepare(config: Options) {
   const libraries = options.flatMap((o) => o.link ?? [])
   // Darwin's linker rescans archives automatically. Other linkers may need
   // repeated entries to resolve dependencies between static libraries.
-  const linkOrder = mac ? [...new Set(libraries)] : libraries
+  const wasm = config.backend === 'wasm'
+  if (wasm && options.some((o) => o.frameworks?.length))
+    throw Error('Wasm does not support frameworks')
+  const linkOrder = mac && !wasm ? [...new Set(libraries)] : libraries
   const paths = config.headers.map((h) => resolve(root, h))
   const headers =
     paths.map((h) => '#include ' + JSON.stringify(h)).join('\n') + '\n'
   return {
     config,
+    compiler: wasm ? process.env.EMCC || 'emcc' : cc,
     paths,
     headers,
     source: (config.sources ?? []).map((s) => resolve(root, s)),
@@ -32,9 +36,11 @@ export function prepare(config: Options) {
         .flatMap((o) => o.includeDirs ?? [])
         .map((d) => '-I' + resolve(root, d)),
       ...options.flatMap((o) => o.defines ?? []).map((d) => '-D' + d),
-      '-I' +
-        (process.env.NODE_INCLUDE ||
-          resolve(dirname(process.execPath), '../include/node')),
+      wasm
+        ? '-msimd128'
+        : '-I' +
+          (process.env.NODE_INCLUDE ||
+            resolve(dirname(process.execPath), '../include/node')),
     ],
     link: [
       ...options
@@ -77,7 +83,7 @@ export function analyze(
         .join('\n')
     : ''
   const ast = declarations(
-    cc,
+    plan.compiler,
     main ? [...include, '-iquote', dirname(editor.fileName)] : include,
     main ? editor.content + '\n' + others + '\n' : headers,
   )
@@ -106,7 +112,12 @@ export function analyze(
   if (!names.length) throw Error('No matching function declarations')
   const api = names.map((name) => {
     const fn = declaration(ast, name)
-    return bind(fn, ast, owners.get(name)?.describe?.(fn))
+    return bind(
+      fn,
+      ast,
+      owners.get(name)?.describe?.(fn),
+      config.backend === 'wasm',
+    )
   })
   spans(api, config.spans ?? [])
   // Validate symbolic references even for type-only consumers.
@@ -153,12 +164,12 @@ export function typescript(
     const resultType = fn.owner
       ? 'Bindgen_' + fn.owner.type
       : result === 'void'
-      ? 'void'
-      : result === 'string'
-      ? 'string | null'
-      : result.startsWith('Big')
-      ? 'bigint'
-      : 'number'
+        ? 'void'
+        : result === 'string'
+          ? 'string | null'
+          : result.startsWith('Big')
+            ? 'bigint'
+            : 'number'
     text +=
       name +
       '(' +
@@ -169,12 +180,12 @@ export function typescript(
       (args.some((a) => a.callback?.async)
         ? '{ readonly result: ' + resultType + '; cancel(): boolean }'
         : outputs.length
-        ? '{ result: ' +
-          resultType +
-          '; ' +
-          outputs.map((a) => a.id + ': ' + a.ts).join('; ') +
-          ' }'
-        : resultType) +
+          ? '{ result: ' +
+            resultType +
+            '; ' +
+            outputs.map((a) => a.id + ': ' + a.ts).join('; ') +
+            ' }'
+          : resultType) +
       ';\n'
   }
   return { text: text + extra.types, extension: '.ts', mappings }

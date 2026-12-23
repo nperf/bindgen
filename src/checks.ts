@@ -21,7 +21,7 @@ export function spans(api: Binding[], specs: string[]) {
 }
 
 // Emit only validated literals and generated locals. Limit each intermediate
-// dimension to int32 so a product of two dimensions always fits size_t.
+// dimension to int32 so a product of two dimensions fits even on wasm32 using 64-bit arithmetic.
 export function constraints(fn: Binding): string[] {
   const guards = new Set<string>()
   const checks: string[] = []
@@ -42,7 +42,7 @@ export function constraints(fn: Binding): string[] {
     if (typeof expr === 'string') {
       const id = scalar(expr)
       guards.add(id + '>=0 && ' + id + '<=INT_MAX')
-      return '(size_t)' + id
+      return '(unsigned long long)' + id
     }
     if ('read' in expr) {
       const a = fn.args.find(
@@ -55,7 +55,7 @@ export function constraints(fn: Binding): string[] {
       // view() already established at least one element.
       const v = '*((' + a.c + ')' + a.local + ')'
       guards.add(v + '>=0 && ' + v + '<=INT_MAX')
-      return '(size_t)' + v
+      return '(unsigned long long)' + v
     }
     if ('when' in expr)
       return (

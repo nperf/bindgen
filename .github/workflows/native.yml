@@ -16,3 +16,5 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm pack
+      - if: runner.os == 'Linux'
+        run: docker run --rm -v "$PWD:/project:ro" -w /project -e EMCC=emcc emscripten/emsdk:4.0.23 node --test test/wasm.test.js

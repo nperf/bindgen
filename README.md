@@ -1,6 +1,6 @@
 # @nperf/bindgen
 
-Generate synchronous Node-API addons, ES modules and TypeScript declarations from C headers. Clang reads the declarations. Consumer projects supply their own headers, link settings and rules for C semantics that a prototype cannot express.
+Generate Node-API or WebAssembly bindings from C headers. Both targets expose ES modules with TypeScript declarations. Clang reads the declarations. Consumer projects supply their own headers, link settings and rules for C semantics that a prototype cannot express.
 
 ## Run the standalone example
 
@@ -25,6 +25,27 @@ node dist/build.js build/kernels --header examples/kernels.h \
 ```
 
 Append function names or quoted prefix patterns like `'sum*'` to select symbols. Repeat `--include` for header search paths and `--link` for libraries. Output includes `index.js`, `index.d.ts`, `bindings.node`, generated C, package metadata and `abi.json`. Use a separate output directory for each target.
+
+## WebAssembly
+
+Set `backend: 'wasm'` in a library or pass `--backend wasm` to the CLI. The default is `node-api`. Install Emscripten for generation and put `emcc` on PATH or set `EMCC`. Use sources or libraries compiled for wasm32.
+
+```sh
+node dist/build.js build/web --backend wasm --header examples/kernels.h \
+  --source examples/kernels.c --span scale.x=n,stride --span sum.x=n
+```
+
+```js
+import { scale } from './build/web/index.js'
+const x = new Float64Array([1, 2, 3])
+scale(3, x, 1, 2) // x now contains [2, 4, 6]
+```
+
+The generated module embeds the Wasm binary and initializes once with top-level await. Calls are synchronous. Use an ES module environment with SIMD128 support. Browser apps import the generated JavaScript directly. The Node header import hook is for native builds.
+
+The Wasm backend supports numeric scalars, enums, character flags, fixed arguments, typed arrays and numeric output pointers. It reads target headers with Emscripten, so `long` and `size_t` use 32-bit numbers and `long long` uses bigint. Factories returning an owned pointer produce opaque JS handles. Call the declared destructor to release a handle promptly. Garbage collection provides fallback cleanup. Strings, records, handle out parameters and callbacks require Node-API. The runtime copies only the span up to the last required element and preserves interior padding. It reuses one scratch block of up to 16 MiB per Wasm instance. Larger requests are freed after the call. The Wasm heap itself can stay at its high-water mark. Views sharing writable bytes are rejected.
+
+By default writable arrays are copied in both directions. Plugins may mark a buffer extent with `overwrite: true` only if every active element is written without reading its initial value. Use `overwrite: { zero: 'beta' }` for a guarantee conditional on a numeric scalar being zero. Use `overwrite: 'onSuccess'` for an int-returning function that fills the output on status zero and leaves it untouched otherwise. Padded outputs retain the input copy. Incorrect hints can expose stale scratch data, so leave this unset for partial writes or uncertain contracts.
 
 ## Write a consumer
 

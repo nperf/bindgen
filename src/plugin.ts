@@ -26,6 +26,9 @@ export interface Extent {
   width?: Size
   stride?: Size
   components?: number
+  /** All active elements are replaced without reading them. onSuccess means
+   * an integer status of zero writes everything and failure writes nothing. */
+  overwrite?: true | 'onSuccess' | { zero: string }
   values?: { min: number; max: Size }
 }
 /** Synchronous on the calling thread unless async is set. */

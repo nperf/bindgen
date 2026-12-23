@@ -1,3 +1,4 @@
+import { buildWasm } from './wasm.js'
 import { inputs } from './model.js'
 import { trampoline } from './callbacks.js'
 import type { Binding } from './model.js'
@@ -11,7 +12,7 @@ import {
   readFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { cc, mac, analyze, typescript } from './library.js'
+import { mac, analyze, typescript } from './library.js'
 
 import { handleCode } from './handles.js'
 
@@ -182,12 +183,12 @@ function wrapper(fn: Binding) {
   const valueType = owned
     ? 'int'
     : owner
-    ? owner.type + ' *'
-    : result === 'string'
-    ? 'const char *'
-    : big
-    ? big + '_t'
-    : 'double'
+      ? owner.type + ' *'
+      : result === 'string'
+        ? 'const char *'
+        : big
+          ? big + '_t'
+          : 'double'
   emit((result === 'void' ? '' : valueType + ' value=') + call)
   if (deferred) {
     if (result !== 'void') emit('registration->result=(int64_t)value;')
@@ -235,8 +236,8 @@ function wrapper(fn: Binding) {
         type === 'BigInt64'
           ? 'bigint_int64'
           : type === 'BigUint64'
-          ? 'bigint_uint64'
-          : 'double'
+            ? 'bigint_uint64'
+            : 'double'
       check(
         `napi_create_${kind}(env,${v},&${dest})==napi_ok`,
         'cannot convert result',
@@ -272,24 +273,13 @@ function wrapper(fn: Binding) {
   )
 }
 
-export function build(
+function buildNative(
   plan: ReturnType<typeof prepare>,
-  out: string,
-  ir = analyze(plan),
+  file: (name: string) => string,
+  ir: ReturnType<typeof analyze>,
 ) {
   const { headers, include, source, link } = plan
-  const file = (name: string) => join(out, name)
-  if (
-    existsSync(out) &&
-    readdirSync(out).length &&
-    !existsSync(file('.nperf-generated'))
-  ) {
-    throw Error(
-      'Choose an empty output directory. Refusing to overwrite ' + out,
-    )
-  }
-
-  const { api, extra } = ir
+  const { api } = ir
   const names = api.map((f) => f.name)
   const native =
     headers +
@@ -315,11 +305,9 @@ ${names
   return exports;
 }
 `
-  mkdirSync(out, { recursive: true })
-  writeFileSync(file('.nperf-generated'), '@nperf/bindgen\n')
   writeFileSync(file('bindings.c'), native)
   execFileSync(
-    cc,
+    plan.compiler,
     [
       '-std=c11',
       '-O3',
@@ -338,6 +326,34 @@ ${names
     ],
     { stdio: 'inherit' },
   )
+  return `import {createRequire} from 'node:module'
+export const { ${names.join(
+    ', ',
+  )} } = createRequire(import.meta.url)('./bindings.node')
+`
+}
+
+export function build(
+  plan: ReturnType<typeof prepare>,
+  out: string,
+  ir = analyze(plan),
+) {
+  const file = (name: string) => join(out, name)
+  if (
+    existsSync(out) &&
+    readdirSync(out).length &&
+    !existsSync(file('.nperf-generated'))
+  ) {
+    throw Error(
+      'Choose an empty output directory. Refusing to overwrite ' + out,
+    )
+  }
+
+  const { api, extra } = ir
+  mkdirSync(out, { recursive: true })
+  writeFileSync(file('.nperf-generated'), '@nperf/bindgen\n')
+  const wasm = plan.config.backend === 'wasm'
+  const js = wasm ? buildWasm(plan, file, api) : buildNative(plan, file, ir)
   writeFileSync(file('abi.json'), JSON.stringify(api, null, 2))
   const pkg = {
     ...(plan.config.name && {
@@ -349,19 +365,15 @@ ${names
     main: './index.js',
     types: './index.d.ts',
     exports: { '.': { types: './index.d.ts', default: './index.js' } },
-    os: [process.platform],
-    cpu: [process.arch],
-    files: ['bindings.node', 'index.js', 'index.d.ts'],
+    ...(wasm ? {} : { os: [process.platform], cpu: [process.arch] }),
+    files: [
+      ...(wasm ? ['module.mjs', 'runtime.js'] : ['bindings.node']),
+      'index.js',
+      'index.d.ts',
+    ],
   }
   writeFileSync(file('package.json'), JSON.stringify(pkg, null, 2) + '\n')
-  writeFileSync(
-    file('index.js'),
-    `import {createRequire} from 'node:module'
-export const { ${names.join(
-      ', ',
-    )} } = createRequire(import.meta.url)('./bindings.node')
-` + extra.js,
-  )
+  writeFileSync(file('index.js'), js + extra.js)
   writeFileSync(file('index.d.ts'), typescript(ir).text)
   return api.length
 }

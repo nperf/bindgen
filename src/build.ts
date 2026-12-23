@@ -13,10 +13,11 @@ const repeated = {
 } as const
 const {
   positionals,
-  values: { header, config, source, link, span, include },
+  values: { backend, header, config, source, link, span, include },
 } = parseArgs({
   allowPositionals: true,
   options: {
+    backend: { type: 'string' },
     header: { type: 'string' },
     config: { type: 'string' },
     source: repeated,
@@ -53,9 +54,14 @@ if (header) {
 }
 for (const library of libraries) {
   const base = resolve(
-    dir === 'generate' ? names[0] ?? 'build' : dir ?? 'build',
+    dir === 'generate' ? (names[0] ?? 'build') : (dir ?? 'build'),
   )
   const out = libraries.length > 1 ? resolve(base, library.name!) : base
+  if (backend !== undefined) {
+    if (backend !== 'node-api' && backend !== 'wasm')
+      throw Error('Unsupported backend')
+    library.backend = backend
+  }
   const count = build(prepare(library), out)
   console.log('Generated ' + count + ' bindings in ' + out)
 }
