@@ -55,7 +55,13 @@ export default defineLibrary({
 - `includeDirs`, `libraryDirs`, `link`, `defines` and `frameworks` are combined from plugins and the project. A config can export an array of uniquely named libraries.
 - For programmatic builds use `prepare(config)`, `analyze(plan)`, `typescript(ir)` and `build(plan, outputDirectory)`. The CLI, runtime hook and editor mapper use the same analysis.
 
-Run direct header imports from the project root with the mapper's tsconfig beside the bindgen config. The hook caches native builds under `node_modules/.cache/bindgen` or `BINDGEN_CACHE`. Cache keys include preprocessed inputs, generator code, compiler, platform and resolved plugin output. Plugin analysis still runs on warm imports. Only run trusted configs and native code.
+### Direct header imports and caching
+
+Run direct header imports from the project root with the mapper's tsconfig beside the bindgen config. Only run trusted configs and native code.
+
+When you import a `.h` file with `@nperf/bindgen/register`, the hook compiles an addon and saves it in `node_modules/.cache/bindgen`. Set `BINDGEN_CACHE` to choose another directory. Later processes reuse the addon if the build inputs match. This cache is separate from the output of `bindgen generate`.
+
+The hook checks preprocessed inputs, generator code, compiler, platform and resolved plugin output. It also checks the resolved library paths and contents of ordinary static archives (`.a`) linked by name. Replacing an archive in `libraryDirs` triggers a rebuild on the next run. Plugin analysis still runs on warm imports. Restart an already running Node process to load changed native code.
 
 ## Asynchronous and retained callbacks
 

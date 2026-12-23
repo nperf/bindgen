@@ -1,19 +1,74 @@
 import type { Options } from './model.js'
-import { createHash } from 'node:crypto'
+import { createHash, type Hash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import {
+  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
+  readSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
 } from 'node:fs'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { build } from './generate.js'
-import { cc, prepare, analyze } from './library.js'
+import { cc, mac, prepare, analyze } from './library.js'
+
+// Static library code becomes part of the addon. A stable -l name says
+// nothing about the bytes linked, or which -L directory supplied them.
+function hashLibraries(hash: Hash, link: string[]) {
+  const names = new Set(
+    link.filter((s) => s.startsWith('-l')).map((s) => s.slice(2)),
+  )
+  if (!names.size) return
+  const dirs = link.filter((s) => s.startsWith('-L')).map((s) => s.slice(2))
+  const env = process.env.LIBRARY_PATH
+  if (env) dirs.push(...env.split(delimiter))
+  let defaults: string[] | undefined
+  function compilerDirs() {
+    if (!defaults) {
+      const paths = execFileSync(cc, ['-print-search-dirs'], {
+        encoding: 'utf8',
+      }).match(/^libraries: =(.+)$/m)?.[1]
+      defaults = paths?.split(delimiter) ?? []
+      if (mac) defaults.push('/usr/local/lib', '/usr/lib')
+    }
+    return defaults
+  }
+
+  for (const name of names) {
+    const files = name.startsWith(':')
+      ? [name.slice(1)]
+      : (mac ? ['.tbd', '.dylib', '.a'] : ['.so', '.a']).map(
+          (suffix) => 'lib' + name + suffix,
+        )
+    const find = (paths: string[]) =>
+      paths
+        .flatMap((dir) => files.map((file) => join(dir, file)))
+        .find(existsSync)
+    const path = find(dirs) ?? find(compilerDirs())
+    if (!path) continue
+    hash.update(JSON.stringify([name, realpathSync(path)]))
+    if (!path.endsWith('.a')) continue
+    // Keep peak memory bounded even for large numerical libraries.
+    const fd = openSync(path, 'r')
+    try {
+      const buffer = Buffer.allocUnsafe(64 * 1024)
+      const archive = createHash('sha256')
+      let n
+      while ((n = readSync(fd, buffer)) > 0)
+        archive.update(buffer.subarray(0, n))
+      hash.update(archive.digest())
+    } finally {
+      closeSync(fd)
+    }
+  }
+}
 
 export function cachedModule(config: Options) {
   const plan = prepare(config)
@@ -32,6 +87,7 @@ export function cachedModule(config: Options) {
     ]),
   )
   hash.update(execFileSync(cc, ['--version']))
+  hashLibraries(hash, plan.link)
   const src = new URL('./', import.meta.url)
   for (const name of readdirSync(src).sort())
     if (/\.(js|h)$/.test(name)) hash.update(readFileSync(new URL(name, src)))

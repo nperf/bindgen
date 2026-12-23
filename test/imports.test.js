@@ -101,3 +101,46 @@ test('header imports invalidate cached bindings when plugin output changes', (t)
     assert.equal(run().trim(), String(42 + offset))
   }
 })
+
+test('header imports track rebuilt and newly shadowed static libraries', (t) => {
+  const { cwd, write, run } = project(t)
+  const count = () => readdirSync(join(cwd, 'cache')).length
+  write('demo.h', 'int value(void);')
+  write('headers.ts', "import {value} from './demo.h'; console.log(value())")
+  write(
+    'bindgen.config.js',
+    "export default {headers:['demo.h'],libraryDirs:['first','second'],link:['demo']}",
+  )
+  for (const dir of ['first', 'second']) mkdirSync(join(cwd, dir))
+  function archive(dir, value) {
+    write('demo.c', 'int value(void) { return ' + value + '; }')
+    const clang =
+      process.env.CLANG ||
+      (process.platform === 'darwin' ? '/usr/bin/clang' : 'clang')
+    execFileSync(clang, ['-fPIC', '-c', 'demo.c'], { cwd })
+    execFileSync('ar', ['rcs', dir + '/libdemo.a', 'demo.o'], { cwd })
+  }
+  archive('second', 1)
+  assert.equal(run().trim(), '1')
+  assert.equal(run().trim(), '1')
+  assert.equal(count(), 1)
+  archive('second', 2)
+  assert.equal(run().trim(), '2')
+  assert.equal(count(), 2)
+  archive('first', 3)
+  assert.equal(run().trim(), '3')
+  rmSync(join(cwd, 'first/libdemo.a'))
+  assert.equal(run().trim(), '2')
+  assert.equal(count(), 3)
+  if (process.platform === 'linux') {
+    write(
+      'bindgen.config.js',
+      `export default {headers:['demo.h'],plugins:[{
+      name:'demo',symbols:['value'],libraryDirs:['second'],link:[':libdemo.a']
+    }]}`,
+    )
+    assert.equal(run().trim(), '2')
+    archive('second', 4)
+    assert.equal(run().trim(), '4')
+  }
+})
