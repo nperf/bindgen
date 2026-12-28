@@ -152,6 +152,9 @@ function wrapper(fn: Binding) {
         )
     }
   }
+  const selector = args.find((a) => a.callback)
+  if (selector && fn.predicates?.some((p) => p.args.includes(selector.id)))
+    emit(`bool ${selector.local}=cbType!=napi_null;`)
   for (const cond of constraints(fn))
     check(cond, 'invalid dimensions, stride or buffer length')
   const big =

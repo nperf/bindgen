@@ -16,8 +16,11 @@ export type Size =
   | { min: [Size, Size] }
   | { max: [Size, Size] }
   | { add: [Size, Size] }
+  /** Fails validation when the first value is smaller than the second. */
+  | { subtract: [Size, Size] }
   | { multiply: [Size, Size] }
-  | { divide: [Size, number] }
+  /** Rounds down. Fails validation when the divisor is zero. */
+  | { divide: [Size, Size] }
   | { when: string; equals: number | string; then: Size; otherwise: Size }
   | { read: string }
 
@@ -73,7 +76,8 @@ export interface FunctionRule {
   family?: string
   parameters?: Record<string, ParameterRule>
   buffers?: Record<string, Extent>
-  /** C predicates called after all buffer extents have been checked. */
+  /** C predicates called after all buffer extents have been checked. A callback
+   * argument arrives as 1, or 0 when null. */
   predicates?: { name: string; args: string[] }[]
   comparisons?: [Size, '<' | '<=', Size][]
   numberResult?: boolean
