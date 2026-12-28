@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { prepare, build } from '../dist/index.js'
+import { complexScalars } from './complex.js'
 
 const compiler = process.env.EMCC || 'emcc'
 const skip =
@@ -352,3 +353,11 @@ for (const backend of ['node-api', 'wasm']) {
     },
   )
 }
+
+test(
+  'Wasm copies complex scalars by value from typed arrays',
+  { skip },
+  async (t) => {
+    await complexScalars(temp(t), 'wasm')
+  },
+)
