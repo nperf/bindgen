@@ -104,6 +104,7 @@ export function bind(
     id: string
     Type: (typeof types)[Numeric]
     write: boolean
+    copied: boolean
     rule: Transfer
   }[] = []
   let arity = 0
@@ -128,6 +129,7 @@ export function bind(
         id: arg.id,
         Type: types[arg.array],
         write: arg.role === 'w',
+        copied: arg.complex !== undefined,
         rule: transfers[buffers.length],
       })
       template.push(0)
@@ -143,7 +145,7 @@ export function bind(
     let total = 8 * (outputs.length + 1)
     const views = new Array<Uint8Array>(buffers.length)
     for (let i = 0; i < buffers.length; i++) {
-      const { Type, id, index, slot, rule, write } = buffers[i]
+      const { Type, id, index, slot, rule, write, copied } = buffers[i]
       const v = values[index]
       check(
         ArrayBuffer.isView(v) &&
@@ -159,6 +161,8 @@ export function bind(
       // Preserve the alias contract for the original views, including unused tails.
       for (let j = 0; j < i; j++) {
         const prev = buffers[j]
+        // C receives a copy of a complex scalar, so it cannot alias an output.
+        if (copied || prev.copied) continue
         const p = values[prev.index] as ArrayBufferView
         if ((write || prev.write) && p.buffer === v.buffer)
           check(

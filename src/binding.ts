@@ -34,6 +34,17 @@ function numericType(
     return 'BigUint64'
 }
 
+// C stores a complex number as its real part followed by its imaginary part.
+function complexType(
+  c: string,
+  aliases: Map<string, string>,
+): { c: string; element: Numeric } | undefined {
+  const base = c.replace(/\bconst\b/g, '').trim()
+  const type = (aliases.get(base) ?? base).replace(/\bconst\b/g, '').trim()
+  if (type === '_Complex float') return { c: base, element: 'Float32' }
+  if (type === '_Complex double') return { c: base, element: 'Float64' }
+}
+
 const roles: Partial<Record<Numeric, Role>> = {
   Int32: 'i',
   Uint32: 'u',
@@ -98,6 +109,7 @@ export function bind(
     )
       fail('incompatible buffer element for ' + original)
     const type = policy?.element ?? native
+    const complex = complexType(c, ast.aliases)
     const handle = ast.handles?.get(c)
     const fields = ast.records.get(c)
     const enumType = ast.enums.get(c.replace(/^const /, ''))
@@ -171,6 +183,10 @@ export function bind(
     } else if (fields) {
       role = 'struct'
       ts = '{ ' + fields.map((f) => f.name + ': number').join(', ') + ' }'
+    } else if (complex) {
+      array = complex.element
+      role = 'v'
+      ts = array + 'Array'
     } else if (type && c.includes('*')) {
       array = type
       role = /\bconst\b/.test(c.split('*')[0]) ? 'v' : 'w'
@@ -213,12 +229,14 @@ export function bind(
       output,
       direction: output ? 'out' : role === 'w' ? 'inout' : 'in',
       array,
+      complex: complex?.c,
       ts,
       local: 'arg' + i,
       minimum,
       values,
-      extent:
-        array && Object.hasOwn(rule.buffers ?? {}, id)
+      extent: complex
+        ? { count: 1, components: 2 }
+        : array && Object.hasOwn(rule.buffers ?? {}, id)
           ? rule.buffers![id]
           : undefined,
     }
@@ -240,7 +258,7 @@ export function bind(
     if (!fn.parameters.some((p) => p.name === key))
       fail('unknown parameter ' + key)
   for (const key of Object.keys(rule.buffers ?? {}))
-    if (!args.some((a) => a.array && a.id === key))
+    if (!args.some((a) => a.array && !a.complex && a.id === key))
       fail('unknown buffer ' + key)
   const binding: Binding = {
     name,

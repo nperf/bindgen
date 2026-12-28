@@ -32,10 +32,13 @@ function wrapper(fn: Binding) {
     throw Error(name + ': unsupported Wasm signature')
   const params = ['void *destination']
   for (const a of args) {
-    params.push(a.c + ' ' + a.local)
+    params.push(
+      (a.complex ? `const ${a.complex} *` : a.c + ' ') + a.local,
+    )
     if (a.array) params.push('size_t ' + a.local + 'Len')
   }
-  const call = name + '(' + args.map((a) => a.local).join(',') + ')'
+  const values = args.map((a) => (a.complex ? '*' : '') + a.local)
+  const call = name + '(' + values.join(',') + ')'
   const target =
     result === 'void'
       ? ''
@@ -180,10 +183,21 @@ const $wasm=await $init()
       .map((fn) => {
         const { name, args, result, owner } = fn
         const params = args.map(
-          ({ id, role, array, fixed, output, values, minimum, handle }) => ({
+          ({
             id,
             role,
             array,
+            complex,
+            fixed,
+            output,
+            values,
+            minimum,
+            handle,
+          }) => ({
+            id,
+            role,
+            array,
+            complex,
             fixed,
             output,
             values,
