@@ -1,4 +1,5 @@
 #include <string.h>
+#include <stdlib.h>
 #include <node_api.h>
 #include <stdint.h>
 #include <limits.h>

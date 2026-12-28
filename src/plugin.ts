@@ -52,6 +52,11 @@ export interface CallbackRule {
   abort?: number
   /** Zero-based callback string-vector argument -> count argument. */
   arrays?: Record<number, number>
+  /** Zero-based callback arguments pointing to one number each. Real values
+   * arrive as a number, complex values as separate real and imaginary parts. */
+  scalars?: number[]
+  /** The int result is a truth value. The JS function must return a boolean. */
+  logical?: boolean
 }
 export interface ParameterRule {
   callback?: CallbackRule
