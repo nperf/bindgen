@@ -14,10 +14,11 @@ export type Size =
   | number
   | string
   | { min: [Size, Size] }
+  | { max: [Size, Size] }
   | { add: [Size, Size] }
   | { multiply: [Size, Size] }
   | { divide: [Size, number] }
-  | { when: string; equals: number; then: Size; otherwise: Size }
+  | { when: string; equals: number | string; then: Size; otherwise: Size }
   | { read: string }
 
 // A buffer holds count blocks of width contiguous elements each, stride apart.
@@ -67,6 +68,8 @@ export interface FunctionRule {
   family?: string
   parameters?: Record<string, ParameterRule>
   buffers?: Record<string, Extent>
+  /** C predicates called after all buffer extents have been checked. */
+  predicates?: { name: string; args: string[] }[]
   comparisons?: [Size, '<' | '<=', Size][]
   numberResult?: boolean
 }
@@ -78,6 +81,8 @@ export interface BuildOptions {
   frameworks?: string[]
 }
 export interface Plugin extends BuildOptions {
+  /** Trusted C declarations included after the library headers. */
+  preamble?: string
   name: string
   symbols: string[]
   describe?(fn: CFunction): FunctionRule

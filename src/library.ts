@@ -29,7 +29,7 @@ export function prepare(config: Options) {
     config,
     compiler: wasm ? process.env.EMCC || 'emcc' : cc,
     paths,
-    headers,
+    headers: headers + plugins.map((p) => p.preamble ?? '').join('\n') + '\n',
     source: (config.sources ?? []).map((s) => resolve(root, s)),
     include: [
       ...options

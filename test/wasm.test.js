@@ -243,3 +243,112 @@ test(
     assert.throws(() => fill(y, 2, 1, 0), TypeError)
   },
 )
+
+for (const backend of ['node-api', 'wasm']) {
+  test(
+    backend + ' sizes follow character flags and maximum dimensions',
+    {
+      skip: backend === 'wasm' && skip,
+    },
+    async (t) => {
+      const dir = temp(t)
+      const header = join(dir, 'copy.h')
+      writeFileSync(
+        header,
+        `static inline void fill(char mode, int a, int b, int *out) {
+      int n = mode == 'F' ? (a > b ? a : b) : 1;
+      for (int i=0;i<n;++i) out[i] = i+1;
+    }`,
+      )
+      function plan(equals) {
+        return prepare({
+          backend,
+          headers: [header],
+          plugins: [
+            {
+              name: 'sample',
+              symbols: ['fill'],
+              describe: () => ({
+                parameters: { mode: { values: ['F', 'S'] } },
+                buffers: {
+                  out: {
+                    count: {
+                      when: 'mode',
+                      equals,
+                      then: { max: ['a', 'b'] },
+                      otherwise: 1,
+                    },
+                  },
+                },
+              }),
+            },
+          ],
+        })
+      }
+      assert.throws(
+        () => build(plan('X'), join(dir, 'bad')),
+        /invalid character condition/,
+      )
+      const out = join(dir, 'out')
+      build(plan('F'), out)
+      const { fill } = await import(join(out, 'index.js'))
+      const data = new Int32Array(4)
+      fill('F', 1, 3, data)
+      assert.deepEqual([...data], [1, 2, 3, 0])
+      fill('S', 9, 7, data.subarray(3))
+      assert.deepEqual([...data], [1, 2, 3, 1])
+      assert.throws(() => fill('F', 5, 1, data), TypeError)
+      assert.throws(() => fill('F', 1, 5, data), TypeError)
+    },
+  )
+}
+
+for (const backend of ['node-api', 'wasm']) {
+  test(
+    backend + ' checks plugin predicates after buffer lengths',
+    {
+      skip: backend === 'wasm' && skip,
+    },
+    async (t) => {
+      const dir = temp(t)
+      const header = join(dir, 'sample.h')
+      writeFileSync(
+        header,
+        'static inline int last(int n, const int *x) { return x[n-1]; }',
+      )
+      function plan(name, args) {
+        return prepare({
+          backend,
+          headers: [header],
+          plugins: [
+            {
+              name: 'sample',
+              symbols: ['last'],
+              preamble:
+                'static int valid(int n, const int *x) { return x[n-1] > 0; }',
+              describe: () => ({
+                buffers: { x: { count: 'n' } },
+                predicates: [{ name, args }],
+              }),
+            },
+          ],
+        })
+      }
+      const args = ['n', 'x']
+      assert.throws(
+        () => build(plan('bad()', args), join(dir, 'bad')),
+        /invalid predicate/,
+      )
+      assert.throws(
+        () => build(plan('valid', ['missing']), join(dir, 'bad')),
+        /invalid predicate argument/,
+      )
+      const out = join(dir, 'out')
+      build(plan('valid', args), out)
+      const { last } = await import(join(out, 'index.js'))
+      assert.equal(last(2, Int32Array.of(0, 7)), 7)
+      assert.throws(() => last(2, Int32Array.of(7, 0)), TypeError)
+      assert.throws(() => last(2, Int32Array.of(7)), TypeError)
+    },
+  )
+}

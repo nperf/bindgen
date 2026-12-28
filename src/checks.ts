@@ -57,26 +57,47 @@ export function constraints(fn: Binding): string[] {
       guards.add(v + '>=0 && ' + v + '<=INT_MAX')
       return '(unsigned long long)' + v
     }
-    if ('when' in expr)
+    if ('when' in expr) {
+      let key: string, value: number
+      if (typeof expr.equals === 'string') {
+        const flag = fn.args.find((a) => a.id === expr.when && a.role === 'c')
+        if (!flag || !(flag.values as string[]).includes(expr.equals))
+          throw Error(
+            fn.name + ': invalid character condition for ' + expr.when,
+          )
+        key = flag.local
+        value = expr.equals.charCodeAt(0)
+      } else {
+        key = scalar(expr.when)
+        value = expr.equals
+      }
       return (
         '(' +
-        scalar(expr.when) +
+        key +
         '==' +
-        literal(expr.equals) +
+        literal(value) +
         '?' +
         size(expr.then) +
         ':' +
         size(expr.otherwise) +
         ')'
       )
+    }
     if ('divide' in expr) {
       if (!expr.divide[1]) throw Error('Division by zero')
       return '(' + size(expr.divide[0]) + '/' + literal(expr.divide[1]) + ')'
     }
     const [x, y] = (
-      'min' in expr ? expr.min : 'add' in expr ? expr.add : expr.multiply
+      'min' in expr
+        ? expr.min
+        : 'max' in expr
+          ? expr.max
+          : 'add' in expr
+            ? expr.add
+            : expr.multiply
     ).map(size)
     if ('min' in expr) return '(' + x + '<' + y + '?' + x + ':' + y + ')'
+    if ('max' in expr) return '(' + x + '>' + y + '?' + x + ':' + y + ')'
     const result = '(' + x + ('add' in expr ? '+' : '*') + y + ')'
     guards.add(result + '<=INT_MAX')
     return result
@@ -115,6 +136,17 @@ export function constraints(fn: Binding): string[] {
         `in_range(${a.local},${n},${literal(values.min)},${size(values.max)})`,
       )
     }
+  }
+  for (const { name, args } of fn.predicates ?? []) {
+    if (!/^[a-zA-Z_]\w*$/.test(name))
+      throw Error(fn.name + ': invalid predicate ' + name)
+    const locals = args.map((id) => {
+      const arg = fn.args.find((a) => a.id === id)
+      if (!arg || !(arg.extent || ['c', 'e', 'i', 'u'].includes(arg.role)))
+        throw Error(fn.name + ': invalid predicate argument ' + id)
+      return arg.local
+    })
+    checks.push(name + '(' + locals.join(',') + ')')
   }
   return [...guards, ...checks]
 }

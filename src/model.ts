@@ -80,6 +80,7 @@ export interface Argument {
 export interface Binding {
   name: string
   family?: string
+  predicates?: FunctionRule['predicates']
   comparisons?: FunctionRule['comparisons']
   result: Numeric | 'void' | 'handle' | 'string'
   owner?: Handle

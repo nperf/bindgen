@@ -251,6 +251,7 @@ export function bind(
     args,
     signature,
     location,
+    predicates: rule.predicates,
     comparisons: rule.comparisons,
   }
   const cb = args.find((a) => a.callback)?.callback

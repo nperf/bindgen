@@ -47,6 +47,8 @@ The Wasm backend supports numeric scalars, enums, character flags, fixed argumen
 
 By default writable arrays are copied in both directions. Plugins may mark a buffer extent with `overwrite: true` only if every active element is written without reading its initial value. Use `overwrite: { zero: 'beta' }` for a guarantee conditional on a numeric scalar being zero. Use `overwrite: 'onSuccess'` for an int-returning function that fills the output on status zero and leaves it untouched otherwise. Padded outputs retain the input copy. Incorrect hints can expose stale scratch data, so leave this unset for partial writes or uncertain contracts.
 
+A buffer dimension can combine integer parameters with `min`, `max`, arithmetic and conditional sizes. For example, `{ count: { when: 'mode', equals: 'F', then: { max: ['a', 'b'] }, otherwise: 1 } }` checks a full or single-element output. Declare the allowed character values on `mode`. The same rule controls native bounds checks and Wasm transfers.
+
 ## Write a consumer
 
 Install the generator with `npm install -D @nperf/bindgen`. Put `bindgen.config.ts` at the project root and run `npx bindgen generate build`. Relative paths resolve from the config file. A simple project can use [spans alone](examples/bindgen.config.ts). For a reusable plugin, export an object implementing [Plugin](src/plugin.ts) from your own package.
@@ -73,6 +75,7 @@ export default defineLibrary({
 - `symbols` selects declarations, including those from transitive headers. Two plugins cannot claim the same symbol. Without plugins the default selection covers declarations in the specified headers. Use `include` to narrow the selection.
 - `describe` receives the C signature and parameters. It can name arguments, specify allowed values, describe buffer layouts and compare dimensions. A buffer contains `count` blocks of `width` elements spaced `stride` apart. Dimensions can refer to scalar arguments or read a length pointer with `{ read: 'capacity' }`.
 - `emit` can add matching JavaScript helpers and declarations for the selected bindings. Set `generate.convenience` to false for just the native functions.
+- A plugin can supply trusted C helpers in `preamble`. Return `predicates: [{ name: "valid", args: ["n", "x"] }]` from `describe` to validate input values after dimension and buffer checks. Use the exposed parameter names. Helpers must read only validated input, leave buffers unchanged and return nonzero for valid arguments. A zero result raises a TypeError on native and Wasm.
 - `includeDirs`, `libraryDirs`, `link`, `defines` and `frameworks` are combined from plugins and the project. A config can export an array of uniquely named libraries.
 - For programmatic builds use `prepare(config)`, `analyze(plan)`, `typescript(ir)` and `build(plan, outputDirectory)`. The CLI, runtime hook and editor mapper use the same analysis.
 
