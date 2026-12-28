@@ -150,7 +150,7 @@ export function constraints(fn: Binding): string[] {
     const locals = args.map((id) => {
       const arg = fn.args.find((a) => a.id === id)
       if (arg?.callback) return '(' + arg.local + '?1:0)'
-      if (!arg || !(arg.extent || ['c', 'e', 'i', 'u'].includes(arg.role)))
+      if (!arg || !(arg.extent || ['c', 'e', 'i', 'r', 'u'].includes(arg.role)))
         throw Error(fn.name + ': invalid predicate argument ' + id)
       return arg.local
     })
