@@ -1,7 +1,7 @@
 import { buildWasm } from './wasm.js'
 import { inputs } from './model.js'
 import { trampoline } from './callbacks.js'
-import type { Binding } from './model.js'
+import type { Binding, Numeric } from './model.js'
 import type { prepare } from './library.js'
 import { execFileSync } from 'node:child_process'
 import {
@@ -17,6 +17,9 @@ import { mac, analyze, typescript } from './library.js'
 import { handleCode } from './handles.js'
 
 import { constraints } from './checks.js'
+
+const width = (array: Numeric) =>
+  array === 'Uint8' ? 1 : array.endsWith('64') ? 8 : 4
 
 function wrapper(fn: Binding) {
   const { name, result, owner, args } = fn
@@ -93,7 +96,7 @@ function wrapper(fn: Binding) {
       )
       // C receives a copy of a complex scalar, so it cannot alias an output.
       if (arg.complex) continue
-      const bytes = array === 'Uint8' ? 1 : array.endsWith('64') ? 8 : 4
+      const bytes = width(array)
       for (const prev of buffers) {
         if (role === 'v' && prev.role === 'v') continue
         check(
@@ -164,6 +167,20 @@ function wrapper(fn: Binding) {
     if (a.complex) return `*(const ${a.complex} *)${a.local}`
     return a.local
   })
+  // JS may detach or resize a buffer during the callback, so C works on copies.
+  const copies = cb && !deferred ? args.filter((a) => a.array && !a.complex) : []
+  const bytes = (a: (typeof args)[number]) => `${a.local}Len*${width(a.array!)}`
+  if (copies.length) {
+    const round = (a: (typeof args)[number]) => `((${bytes(a)}+15)&~(size_t)15)`
+    emit(`unsigned char *copy=malloc(${copies.map(round).join('+')});`)
+    check('copy', 'out of memory')
+    copies.forEach((a, i) => {
+      const at = ['copy', ...copies.slice(0, i).map(round)].join('+')
+      emit(
+        `void *${a.local}View=${a.local}; ${a.local}=memcpy(${at},${a.local}View,${bytes(a)});`,
+      )
+    })
+  }
   for (const a of borrowed)
     emit(
       `bindgen_borrow borrow_${a.local}={${a.local},bindgen_active}; bindgen_active=&borrow_${a.local};`,
@@ -215,14 +232,30 @@ function wrapper(fn: Binding) {
   if (borrowed.length)
     emit(`bindgen_active=borrow_${borrowed[0].local}.previous;`)
   if (cb && !deferred)
-    emit(`if(ctx.failed){
+    emit(`if(ctx.failed){${copies.length ? '\n    free(copy);' : ''}
     bool pending=false;
     napi_is_exception_pending(env,&pending);
     if(!pending) napi_throw_type_error(env,NULL,"${name}: callback failed${
-      cb.result === 'int' ? ' or returned a non-int32 value' : ''
+      cb.logical
+        ? ' or returned a non-boolean value'
+        : cb.result === 'int'
+          ? ' or returned a non-int32 value'
+          : ''
     }");
     return NULL;
   }`)
+  if (copies.length) {
+    const written = copies.filter((a) => a.role === 'w')
+    emit('bool intact=true;')
+    for (const a of written)
+      emit(
+        `{ void *now; size_t len; intact=intact && view(env,argv[${visible.indexOf(a)}],napi_${a.array!.toLowerCase()}_array,&now,&len) && now==${a.local}View && len==${a.local}Len; }`,
+      )
+    for (const a of written)
+      emit(`if(intact) memcpy(${a.local}View,${a.local},${bytes(a)});`)
+    emit('free(copy);')
+    check('intact', 'callback detached or resized an output buffer')
+  }
   if (owned && owner) {
     emit(`if(value!=${owner.success ?? 0}){
       if(${owned.local}) ${owner.destroy}(${owned.local});

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { prepare, build } from '../dist/index.js'
 import { complexScalars } from './complex.js'
+import { selectors } from './select.js'
 
 const compiler = process.env.EMCC || 'emcc'
 const skip =
@@ -359,5 +360,13 @@ test(
   { skip },
   async (t) => {
     await complexScalars(temp(t), 'wasm')
+  },
+)
+
+test(
+  'Wasm selector callbacks read native scalars alongside typed arrays',
+  { skip },
+  async (t) => {
+    await selectors(temp(t), 'wasm')
   },
 )

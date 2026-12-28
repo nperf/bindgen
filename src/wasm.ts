@@ -5,6 +5,8 @@ import type { Binding, Numeric } from './model.js'
 import type { Size } from './plugin.js'
 import { inputs } from './model.js'
 import { constraints } from './checks.js'
+import { numbers } from './callbacks.js'
+import type { Callback } from './callbacks.js'
 
 const storage: Record<Numeric, string> = {
   Float32: 'float',
@@ -16,6 +18,22 @@ const storage: Record<Numeric, string> = {
   Uint8: 'uint8_t',
 }
 
+// C calls a static trampoline, which calls the JS function of the active call.
+// The runtime catches exceptions, so none unwinds through C frames.
+function trampoline(name: string, cb: Callback) {
+  const { types, result } = cb
+  const values = types.flatMap((t, i) => (t === 'void *' ? [] : numbers(cb, i)))
+  const names = values.map((_, i) => 'x' + i)
+  return `
+EM_JS(${result}, bg_js_${name}, (${names.map((n) => 'double ' + n).join(', ') || 'void'}), {
+  return Module['bindgenCallback'](${names.join(', ')});
+})
+static ${result} bg_cb_${name}(${types.map((t, i) => t + ' p' + i).join(', ') || 'void'}) {
+  ${result === 'void' ? '' : 'return '}bg_js_${name}(${values.join(', ')});
+}
+`
+}
+
 // Keep validation in C so both backends enforce the same symbolic spans.
 function wrapper(fn: Binding) {
   const { name, result, args } = fn
@@ -24,7 +42,12 @@ function wrapper(fn: Binding) {
     fn.owner?.out !== undefined ||
     args.some(
       (a) =>
-        ['context', 'struct', 'string', 'callback'].includes(a.role) ||
+        ['struct', 'string'].includes(a.role) ||
+        a.callback?.async ||
+        a.callback?.types.some(
+          (t, i) =>
+            t.endsWith('*') && t !== 'void *' && !a.callback!.pointees[i],
+        ) ||
         a.output === 'handle' ||
         a.output === 'string',
     )
@@ -32,12 +55,22 @@ function wrapper(fn: Binding) {
     throw Error(name + ': unsupported Wasm signature')
   const params = ['void *destination']
   for (const a of args) {
+    if (a.role === 'context') continue
+    if (a.callback) {
+      params.push('int ' + a.local)
+      continue
+    }
     params.push(
       (a.complex ? `const ${a.complex} *` : a.c + ' ') + a.local,
     )
     if (a.array) params.push('size_t ' + a.local + 'Len')
   }
-  const values = args.map((a) => (a.complex ? '*' : '') + a.local)
+  const cb = args.find((a) => a.callback)
+  const values = args.map((a) => {
+    if (a.callback) return `${a.local}?bg_cb_${name}:NULL`
+    if (a.role === 'context') return `${cb!.local}?&bg_context:NULL`
+    return (a.complex ? '*' : '') + a.local
+  })
   const call = name + '(' + values.join(',') + ')'
   const target =
     result === 'void'
@@ -48,7 +81,7 @@ function wrapper(fn: Binding) {
   const release = fn.owner
     ? `EMSCRIPTEN_KEEPALIVE void bg_release_${name}(void *p){ ${fn.owner.destroy}(p); }`
     : ''
-  return `${release}
+  return `${release}${cb ? trampoline(name, cb.callback!) : ''}
 EMSCRIPTEN_KEEPALIVE int bg_${name}(${params.join(',')}) {
  ${constraints(fn)
    .map((c) => 'if (!(' + c + ')) return 0;')
@@ -139,6 +172,7 @@ export function buildWasm(
 #include <emscripten/emscripten.h>
 #include <limits.h>
 #include <stdint.h>
+static char bg_context;
 static int in_range(const int *data, size_t count, int min, int max) {
   for (size_t i=0; i<count; ++i) if(data[i]<min || data[i]>max) return 0;
   return 1;
@@ -193,6 +227,7 @@ const $wasm=await $init()
             values,
             minimum,
             handle,
+            callback: cb,
           }) => ({
             id,
             role,
@@ -203,6 +238,12 @@ const $wasm=await $init()
             values,
             minimum,
             handle,
+            callback: cb && {
+              nullable: cb.nullable,
+              abort: cb.abort,
+              logical: cb.logical,
+              result: cb.result,
+            },
           }),
         )
         return (

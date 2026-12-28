@@ -4,6 +4,8 @@ import type { Binding, Declarations } from './model.js'
 
 export interface Callback extends CallbackRule {
   types: string[]
+  /** Numeric type behind each argument listed in scalars. */
+  pointees: Record<number, string>
   result: string
   ts: string
 }
@@ -43,8 +45,28 @@ export function callback(
     )
       throw Error('Invalid callback array length rule')
   }
+  if (rule.async && (rule.scalars || rule.logical))
+    throw Error('Async callbacks support neither scalars nor logical')
+  if (rule.logical && result !== 'int')
+    throw Error('Expected an int result for a logical callback')
+  const pointees: Record<number, string> = {}
+  for (const i of rule.scalars ?? []) {
+    const match = /^([^*]+)\*$/.exec(types[i] ?? '')
+    const base = match?.[1].replace(/\bconst\b/g, '').trim() ?? ''
+    const type = ast.aliases.get(base) ?? base
+    if (
+      pointees[i] ||
+      rule.arrays?.[i] !== undefined ||
+      !/^(int|unsigned int|(_Complex )?(float|double))$/.test(type)
+    )
+      throw Error('Invalid callback scalar pointer ' + i)
+    pointees[i] = type
+  }
   const args = types.flatMap((type, i) => {
     if (type === 'void *') return []
+    if (pointees[i]?.startsWith('_Complex'))
+      return ['arg' + i + 'Re: number', 'arg' + i + 'Im: number']
+    if (pointees[i]) return ['arg' + i + ': number']
     const ts =
       rule.arrays?.[i] !== undefined
         ? '(string | null)[]'
@@ -64,16 +86,30 @@ export function callback(
   return {
     ...rule,
     types,
+    pointees,
     result,
     abort,
     ts:
       '((' +
       args.join(', ') +
       ') => ' +
-      (rule.async || result === 'void' ? 'void' : 'number') +
+      (rule.async || result === 'void'
+        ? 'void'
+        : rule.logical
+          ? 'boolean'
+          : 'number') +
       ')' +
       (rule.nullable ? ' | null' : ''),
   }
+}
+
+// C expressions for the numbers passed to JS for one callback argument.
+export function numbers(cb: Callback, i: number): string[] {
+  const type = cb.pointees[i]
+  if (!type) return ['p' + i]
+  if (!type.startsWith('_Complex')) return ['*p' + i]
+  const parts = '((const ' + type.slice(9) + ' *)p' + i + ')'
+  return [parts + '[0]', parts + '[1]']
 }
 
 // Each invocation has a fresh handle scope, even for long sequences of rows.
@@ -97,9 +133,15 @@ export function trampoline(fn: Binding, cb: Callback) {
         if(!bindgen_string(env,p${i}[j],&item) ||
            napi_set_element(env,${dest},j,item)!=napi_ok) goto fail;
       }`
-      if (type.endsWith('*'))
+      if (type.endsWith('*') && !cb.pointees[i])
         return `if(!bindgen_string(env,p${i},&${dest})) goto fail;`
-      return `if(napi_create_double(env,p${i},&${dest})!=napi_ok) goto fail;`
+      n--
+      return numbers(cb, i)
+        .map(
+          (value) =>
+            `if(napi_create_double(env,${value},&args[${n++}])!=napi_ok) goto fail;`,
+        )
+        .join('\n')
     })
     .join('\n')
   return `
@@ -119,7 +161,13 @@ static ${result} bindgen_cb_${fn.name}(${
   ${convert}
   if(napi_get_undefined(env,&receiver)!=napi_ok ||
      napi_call_function(env,receiver,ctx->fn,${n},args,&value)!=napi_ok) goto fail;
-  ${result === 'int' ? 'if(!integer(env,value,&code)) goto fail;' : ''}
+  ${
+    cb.logical
+      ? 'bool truth; if(napi_get_value_bool(env,value,&truth)!=napi_ok) goto fail; code=truth;'
+      : result === 'int'
+        ? 'if(!integer(env,value,&code)) goto fail;'
+        : ''
+  }
   napi_close_handle_scope(env,scope);
   ${result === 'int' ? 'return code;' : 'return;'}
 fail:

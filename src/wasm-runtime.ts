@@ -13,6 +13,8 @@ interface Module {
   HEAPU8: Uint8Array<ArrayBuffer>
   _malloc(size: number): number
   _free(ptr: number): void
+  /** JS function of the innermost active call that takes a callback. */
+  bindgenCallback?: (...values: number[]) => number
   [name: `_bg_${string}`]: (...args: (number | bigint)[]) => number
 }
 function check(ok: unknown, id: string): asserts ok {
@@ -49,7 +51,7 @@ function scalar(a: Argument, v: unknown) {
 // A generated module owns one Wasm instance. Raw pointers never escape.
 const handles = new WeakMap<
   object,
-  { instance: Module; type: string; ptr: number }
+  { instance: Module; type: string; ptr: number; uses: number }
 >()
 const finalizers = new FinalizationRegistry<{
   release: (ptr: number) => void
@@ -98,6 +100,7 @@ export function bind(
     []
   const scalars: { arg: Argument; index: number; slot: number }[] = []
   const resources: typeof scalars = []
+  let callback: (typeof scalars)[number] | undefined
   const buffers: {
     index: number
     slot: number
@@ -109,6 +112,7 @@ export function bind(
   }[] = []
   let arity = 0
   for (const arg of args) {
+    if (arg.role === 'context') continue
     const slot = template.length
     template.push(arg.fixed ?? 0)
     if (arg.role === 'fixed') continue
@@ -133,7 +137,8 @@ export function bind(
         rule: transfers[buffers.length],
       })
       template.push(0)
-    } else if (arg.handle) resources.push({ arg, slot, index })
+    } else if (arg.callback) callback = { arg, index, slot }
+    else if (arg.handle) resources.push({ arg, slot, index })
     else scalars.push({ arg, index, slot })
   }
   return (...values: unknown[]) => {
@@ -141,9 +146,37 @@ export function bind(
     const params: (number | bigint)[] = template.slice()
     for (const { arg, index, slot } of scalars)
       params[slot] = scalar(arg, values[index])
+    let failure: { error: unknown } | undefined
+    let invoke: Module['bindgenCallback']
+    if (callback) {
+      const { nullable, abort, logical, result } = callback.arg.callback!
+      const target = values[callback.index]
+      check(
+        typeof target === 'function' || (nullable && target === null),
+        callback.arg.id,
+      )
+      params[callback.slot] = target ? 1 : 0
+      // An exception must not unwind C frames. Stop calling JS and rethrow later.
+      invoke = (...numbers) => {
+        if (failure) return abort!
+        try {
+          const value = (target as Function)(...numbers)
+          if (result === 'void') return 0
+          check(
+            logical ? typeof value === 'boolean' : value === (value | 0),
+            callback!.arg.id + ' result',
+          )
+          return Number(value)
+        } catch (error) {
+          failure = { error }
+          return abort!
+        }
+      }
+    }
     // Keep result and numeric out slots eight-byte aligned.
     let total = 8 * (outputs.length + 1)
     const views = new Array<Uint8Array>(buffers.length)
+    const sizes = new Array<number>(buffers.length)
     for (let i = 0; i < buffers.length; i++) {
       const { Type, id, index, slot, rule, write, copied } = buffers[i]
       const v = values[index]
@@ -173,12 +206,14 @@ export function bind(
       }
       const bytes = length * Type.BYTES_PER_ELEMENT
       views[i] = new Uint8Array(v.buffer, v.byteOffset, bytes)
+      sizes[i] = bytes
       params[slot] = total
       params[slot + 1] = length
       total += Math.ceil(bytes / 8) * 8
     }
     check(total < 2147483648, name)
     let destroy: object | undefined
+    const borrowed: { uses: number }[] = []
     for (const { arg, index, slot } of resources) {
       const token = values[index] as object
       const resource = handles.get(token)
@@ -187,10 +222,17 @@ export function bind(
         arg.id,
       )
       params[slot] = resource.ptr
-      if (arg.handle!.destroy === name) destroy = token
+      if (arg.handle!.destroy === name) {
+        check(!resource.uses, arg.id)
+        destroy = token
+      }
+      borrowed.push(resource)
     }
     const block = acquire(wasm, pool, total)
     const { ptr } = block
+    const outer = wasm.bindgenCallback
+    // A nested call must not release a handle that C is still using.
+    for (const resource of borrowed) resource.uses++
     try {
       for (const { slot, offset } of outputs) params[slot] = ptr + offset
       for (let i = 0; i < buffers.length; i++) {
@@ -199,11 +241,16 @@ export function bind(
         params[slot] = address
         if (!rule.omit?.(values)) wasm.HEAPU8.set(views[i], address)
       }
+      if (invoke) wasm.bindgenCallback = invoke
       check(fn(ptr, ...params), name)
       if (destroy) {
         handles.delete(destroy)
         finalizers.unregister(destroy)
       }
+      if (failure) throw (failure as { error: unknown }).error
+      // JS may have detached or resized an output buffer during a callback.
+      for (let i = 0; invoke && i < buffers.length; i++)
+        check(!buffers[i].write || views[i].length === sizes[i], buffers[i].id)
       const heap = wasm.HEAPU8
       const read = (type: Numeric, offset: number) =>
         new types[type](heap.buffer, ptr + offset, 1)[0]
@@ -219,7 +266,12 @@ export function bind(
         const address = new Uint32Array(heap.buffer, ptr, 1)[0]
         if (!address) throw Error(name + ': handle creation failed')
         const token = {}
-        handles.set(token, { instance: wasm, type: owner.type, ptr: address })
+        handles.set(token, {
+          instance: wasm,
+          type: owner.type,
+          ptr: address,
+          uses: 0,
+        })
         const release = wasm[`_bg_release_${name}`]
         finalizers.register(token, { release, ptr: address }, token)
         return token
@@ -232,6 +284,8 @@ export function bind(
         ),
       }
     } finally {
+      for (const resource of borrowed) resource.uses--
+      wasm.bindgenCallback = outer
       if (block.capacity > limit || pool.idle) wasm._free(ptr)
       else pool.idle = block
     }

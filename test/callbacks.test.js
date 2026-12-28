@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { prepare, analyze, build } from '@nperf/bindgen'
+import { selectors } from './select.js'
 
 function fixture(t, source, rules, handles = []) {
   const root = mkdtempSync(join(tmpdir(), 'bindgen-callback-'))
@@ -160,8 +161,8 @@ test('reject unsafe or ambiguous callback and output policies during analysis', 
     /array length/,
   )
   assert.throws(
-    () => check({ cb: { callback: { context: 'ctx' } } }),
-    /cannot borrow/,
+    () => check({ cb: { callback: { context: 'ctx', scalars: [1] } } }),
+    /scalar pointer/,
   )
   assert.throws(
     () =>
@@ -337,4 +338,10 @@ test('async analysis rejects missing context, unsafe inputs and invalid cancella
       }).inspect(),
     /context/,
   )
+})
+
+test('selector callbacks read native scalars alongside typed arrays', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'bindgen-select-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  await selectors(dir, 'node-api')
 })

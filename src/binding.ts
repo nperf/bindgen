@@ -241,8 +241,7 @@ export function bind(
           : undefined,
     }
   })
-  if (callbacks.length && (owner || args.some((a) => a.array)))
-    fail('callbacks cannot borrow typed arrays or create handles')
+  if (callbacks.length && owner) fail('callbacks cannot create handles')
   if (
     args.some(
       (a) =>
