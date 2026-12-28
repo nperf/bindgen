@@ -67,6 +67,8 @@ export interface Argument {
   role: Role
   ts: string
   array: Numeric | null
+  /** C type of a complex scalar supplied as an interleaved typed array. */
+  complex?: string
   handle?: Handle
   fields?: Field[]
   direction: 'in' | 'inout' | 'out'

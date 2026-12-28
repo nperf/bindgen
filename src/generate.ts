@@ -91,6 +91,8 @@ function wrapper(fn: Binding) {
         `view(env,argv[${i}],napi_${array.toLowerCase()}_array,&${id},&${id}Len)`,
         arg.id + ' expected ' + ts,
       )
+      // C receives a copy of a complex scalar, so it cannot alias an output.
+      if (arg.complex) continue
       const bytes = array === 'Uint8' ? 1 : array.endsWith('64') ? 8 : 4
       for (const prev of buffers) {
         if (role === 'v' && prev.role === 'v') continue
@@ -159,6 +161,7 @@ function wrapper(fn: Binding) {
     if (deferred && a.callback) return 'bindgen_cb_' + name
     if (a.role === 'context') return 'cbType==napi_null?NULL:&ctx'
     if (a.callback) return 'cbType==napi_null?NULL:bindgen_cb_' + name
+    if (a.complex) return `*(const ${a.complex} *)${a.local}`
     return a.local
   })
   for (const a of borrowed)

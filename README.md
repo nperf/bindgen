@@ -43,7 +43,7 @@ scale(3, x, 1, 2) // x now contains [2, 4, 6]
 
 The generated module embeds the Wasm binary and initializes once with top-level await. Calls are synchronous. Use an ES module environment with SIMD128 support. Browser apps import the generated JavaScript directly. The Node header import hook is for native builds.
 
-The Wasm backend supports numeric scalars, enums, character flags, fixed arguments, typed arrays and numeric output pointers. It reads target headers with Emscripten, so `long` and `size_t` use 32-bit numbers and `long long` uses bigint. Factories returning an owned pointer produce opaque JS handles. Call the declared destructor to release a handle promptly. Garbage collection provides fallback cleanup. Strings, records, handle out parameters and callbacks require Node-API. The runtime copies only the span up to the last required element and preserves interior padding. It reuses one scratch block of up to 16 MiB per Wasm instance. Larger requests are freed after the call. The Wasm heap itself can stay at its high-water mark. Views sharing writable bytes are rejected.
+The Wasm backend supports numeric scalars, enums, character flags, complex scalars, fixed arguments, typed arrays and numeric output pointers. It reads target headers with Emscripten, so `long` and `size_t` use 32-bit numbers and `long long` uses bigint. Factories returning an owned pointer produce opaque JS handles. Call the declared destructor to release a handle promptly. Garbage collection provides fallback cleanup. Strings, records, handle out parameters and callbacks require Node-API. The runtime copies only the span up to the last required element and preserves interior padding. It reuses one scratch block of up to 16 MiB per Wasm instance. Larger requests are freed after the call. The Wasm heap itself can stay at its high-water mark. Views sharing writable bytes are rejected.
 
 By default writable arrays are copied in both directions. Plugins may mark a buffer extent with `overwrite: true` only if every active element is written without reading its initial value. Use `overwrite: { zero: 'beta' }` for a guarantee conditional on a numeric scalar being zero. Use `overwrite: 'onSuccess'` for an int-returning function that fills the output on status zero and leaves it untouched otherwise. Padded outputs retain the input copy. Incorrect hints can expose stale scratch data, so leave this unset for partial writes or uncertain contracts.
 
@@ -177,7 +177,9 @@ The destructor must accept one handle, return void or int and consume the handle
 
 ## Native boundary
 
-The generator supports fixed prototypes, numeric scalars, enums, typed arrays, flat numeric structs, UTF-8 strings and owned opaque handles. Strings passed into C are temporary and limited to 4095 bytes. Returned `const char *` values must be borrowed, NUL-terminated strings or null.
+The generator supports fixed prototypes, numeric scalars, complex scalars passed by value, enums, typed arrays, flat numeric structs, UTF-8 strings and owned opaque handles. Strings passed into C are temporary and limited to 4095 bytes. Returned `const char *` values must be borrowed, NUL-terminated strings or null.
+
+Pass a C99 `float _Complex` or `double _Complex` argument as a `Float32Array` or `Float64Array` whose first two elements hold the real and imaginary parts. No buffer rule is needed. The value is copied before the call, so it may be a view into an output array. Complex return values are not supported. For pointers to complex values, set `element` on the parameter and `components: 2` on its buffer.
 
 Every numeric buffer needs an extent. Wrappers check nonempty ordinary typed arrays, lengths, strides and overlapping writable views. Dimensions and intermediate sizes are bounded by INT_MAX. The consumer must supply correct extent and lifetime rules. C functions must finish using borrowed arguments before returning.
 
