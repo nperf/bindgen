@@ -316,7 +316,7 @@ for (const backend of ['node-api', 'wasm']) {
       const header = join(dir, 'sample.h')
       writeFileSync(
         header,
-        'static inline int last(int n, const int *x) { return x[n-1]; }',
+        'static inline int last(int n, const int *x, double limit) { return x[n-1]; }',
       )
       function plan(name, args) {
         return prepare({
@@ -327,7 +327,7 @@ for (const backend of ['node-api', 'wasm']) {
               name: 'sample',
               symbols: ['last'],
               preamble:
-                'static int valid(int n, const int *x) { return x[n-1] > 0; }',
+                'static int valid(int n, const int *x, double limit) { return x[n-1] > 0 && x[n-1] < limit; }',
               describe: () => ({
                 buffers: { x: { count: 'n' } },
                 predicates: [{ name, args }],
@@ -336,7 +336,7 @@ for (const backend of ['node-api', 'wasm']) {
           ],
         })
       }
-      const args = ['n', 'x']
+      const args = ['n', 'x', 'limit']
       assert.throws(
         () => build(plan('bad()', args), join(dir, 'bad')),
         /invalid predicate/,
@@ -348,9 +348,10 @@ for (const backend of ['node-api', 'wasm']) {
       const out = join(dir, 'out')
       build(plan('valid', args), out)
       const { last } = await import(join(out, 'index.js'))
-      assert.equal(last(2, Int32Array.of(0, 7)), 7)
-      assert.throws(() => last(2, Int32Array.of(7, 0)), TypeError)
-      assert.throws(() => last(2, Int32Array.of(7)), TypeError)
+      assert.equal(last(2, Int32Array.of(0, 7), 7.5), 7)
+      assert.throws(() => last(2, Int32Array.of(0, 7), 6.5), TypeError)
+      assert.throws(() => last(2, Int32Array.of(7, 0), 7.5), TypeError)
+      assert.throws(() => last(2, Int32Array.of(7), 7.5), TypeError)
     },
   )
 }
