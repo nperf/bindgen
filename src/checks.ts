@@ -85,7 +85,14 @@ export function constraints(fn: Binding): string[] {
     }
     if ('divide' in expr) {
       if (!expr.divide[1]) throw Error('Division by zero')
-      return '(' + size(expr.divide[0]) + '/' + literal(expr.divide[1]) + ')'
+      const [x, y] = expr.divide.map(size)
+      if (typeof expr.divide[1] !== 'number') guards.add(y + '>0')
+      return '(' + x + '/' + y + ')'
+    }
+    if ('subtract' in expr) {
+      const [x, y] = expr.subtract.map(size)
+      guards.add(x + '>=' + y)
+      return '(' + x + '-' + y + ')'
     }
     const [x, y] = (
       'min' in expr
@@ -142,6 +149,7 @@ export function constraints(fn: Binding): string[] {
       throw Error(fn.name + ': invalid predicate ' + name)
     const locals = args.map((id) => {
       const arg = fn.args.find((a) => a.id === id)
+      if (arg?.callback) return '(' + arg.local + '?1:0)'
       if (!arg || !(arg.extent || ['c', 'e', 'i', 'u'].includes(arg.role)))
         throw Error(fn.name + ': invalid predicate argument ' + id)
       return arg.local

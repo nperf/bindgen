@@ -355,6 +355,70 @@ for (const backend of ['node-api', 'wasm']) {
   )
 }
 
+for (const backend of ['node-api', 'wasm']) {
+  test(
+    backend + ' checks sizes with subtraction and variable divisors',
+    { skip: backend === 'wasm' && skip },
+    async (t) => {
+      const dir = temp(t)
+      const header = join(dir, 'blocks.h')
+      writeFileSync(
+        header,
+        `static inline int blocks(int m, int n, int mb, const int *x) { return x[(m-n+mb-n-1)/(mb-n)-1]; }
+static inline int chosen(char sort, int (*pick)(void)) { return pick ? pick() : sort; }`,
+      )
+      const width = { subtract: ['mb', 'n'] }
+      const plan = (divisor = width) =>
+        prepare({
+          backend,
+          headers: [header],
+          plugins: [
+            {
+              name: 'blocks',
+              symbols: ['blocks', 'chosen'],
+              preamble:
+                "static int supplied(char sort, int pick) { return sort!='S' || pick; }",
+              describe: (fn) =>
+                fn.name === 'chosen'
+                  ? {
+                      parameters: {
+                        sort: { values: ['N', 'S'] },
+                        pick: { callback: { nullable: true } },
+                      },
+                      predicates: [{ name: 'supplied', args: ['sort', 'pick'] }],
+                    }
+                  : {
+                      buffers: {
+                        x: {
+                          count: {
+                            divide: [
+                              { add: [{ subtract: ['m', 'n'] }, { subtract: [width, 1] }] },
+                              divisor,
+                            ],
+                          },
+                        },
+                      },
+                    },
+            },
+          ],
+        })
+      assert.throws(() => build(plan(0), join(dir, 'bad')), /Division by zero/)
+      const out = join(dir, 'out')
+      build(plan(), out)
+      const { blocks, chosen } = await import(join(out, 'index.js'))
+      const x = Int32Array.of(5, 6, 7)
+      assert.equal(blocks(9, 2, 5, x), 7)
+      assert.equal(blocks(8, 2, 5, x.subarray(0, 2)), 6)
+      assert.throws(() => blocks(9, 2, 5, x.subarray(0, 2)), TypeError)
+      for (const [m, n, mb] of [[1, 2, 5], [9, 2, 2], [9, 5, 2], [-2147483648, 1, 2]])
+        assert.throws(() => blocks(m, n, mb, x), TypeError)
+      assert.equal(chosen('N', null), 78)
+      assert.equal(chosen('S', () => 4), 4)
+      assert.throws(() => chosen('S', null), TypeError)
+    },
+  )
+}
+
 test(
   'Wasm copies complex scalars by value from typed arrays',
   { skip },

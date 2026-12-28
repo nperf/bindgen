@@ -112,7 +112,9 @@ function transfers(fn: Binding) {
     }
     if ('when' in s)
       return `(${slot(s.when)}===${JSON.stringify(s.equals)}?${size(s.then)}:${size(s.otherwise)})`
-    if ('divide' in s) return `Math.floor(${size(s.divide[0])}/${s.divide[1]})`
+    if ('divide' in s)
+      return `Math.floor(${size(s.divide[0])}/${size(s.divide[1])})`
+    if ('subtract' in s) return `(${s.subtract.map(size).join('-')})`
     if ('max' in s) return `Math.max(${s.max.map(size).join(',')})`
     if ('min' in s) return `Math.min(${s.min.map(size).join(',')})`
     return (
