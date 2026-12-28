@@ -5,6 +5,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { analyze, prepare } from '../dist/index.js'
+import { complexScalars } from './complex.js'
 
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'bindgen-header-'))
@@ -152,4 +154,30 @@ test('flat structs and owned opaque handles reject foreign and released objects'
   lib.close_counter(handle)
   assert.throws(() => lib.read_counter(handle))
   assert.throws(() => lib.close_counter(handle))
+})
+
+test('complex scalars are copied by value from typed arrays', async (t) => {
+  await complexScalars(fixture(t).dir, 'node-api')
+})
+
+test('complex scalars reject buffer rules and unsupported types', (t) => {
+  const { dir, out, build } = fixture(t)
+  const header = join(dir, 'complex.h')
+  writeFileSync(header, 'void set(double _Complex a);')
+  const plugin = {
+    name: 'complex',
+    symbols: ['set'],
+    describe: () => ({ buffers: { a: { count: 2 } } }),
+  }
+  assert.throws(
+    () => analyze(prepare({ headers: [header], plugins: [plugin] })),
+    /unknown buffer a/,
+  )
+  for (const code of [
+    'void set(long double _Complex a);',
+    'double _Complex get(void);',
+  ]) {
+    writeFileSync(header, code)
+    assert.throws(() => build(header), /unsupported/)
+  }
 })
