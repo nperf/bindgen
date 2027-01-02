@@ -171,7 +171,8 @@ function wrapper(fn: Binding) {
     return a.local
   })
   // JS may detach or resize a buffer during the callback, so C works on copies.
-  const copies = cb && !deferred ? args.filter((a) => a.array && !a.complex) : []
+  const copies =
+    cb && !deferred ? args.filter((a) => a.array && !a.complex) : []
   const bytes = (a: (typeof args)[number]) => `${a.local}Len*${width(a.array!)}`
   if (copies.length) {
     const round = (a: (typeof args)[number]) => `((${bytes(a)}+15)&~(size_t)15)`
@@ -392,8 +393,19 @@ export function build(
   mkdirSync(out, { recursive: true })
   writeFileSync(file('.nperf-generated'), '@nperf/bindgen\n')
   const wasm = plan.config.backend === 'wasm'
-  const js = wasm ? buildWasm(plan, file, api) : buildNative(plan, file, ir)
+  const js = !api.length
+    ? 'export {}\n'
+    : wasm
+      ? buildWasm(plan, file, api)
+      : buildNative(plan, file, ir)
   writeFileSync(file('abi.json'), JSON.stringify(api, null, 2))
+  for (const [name, functions] of Object.entries(ir.facades))
+    writeFileSync(file(name), JSON.stringify(functions, null, 2))
+  if (plan.config.plugins?.some((p) => p.optionalSymbols?.length))
+    writeFileSync(
+      file('availability.json'),
+      JSON.stringify(ir.availability, null, 2),
+    )
   const pkg = {
     ...(plan.config.name && {
       name: plan.config.name,

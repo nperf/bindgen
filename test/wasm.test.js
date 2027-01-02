@@ -435,3 +435,45 @@ test(
     await selectors(temp(t), 'wasm')
   },
 )
+
+test(
+  'Wasm facade unwraps a scalar and maps status codes',
+  { skip },
+  async (t) => {
+    const dir = temp(t)
+    const header = join(dir, 'read.h')
+    writeFileSync(
+      header,
+      'static inline int read_value(int n, double *out) { *out = 2*n; return n < 0 ? -1 : 0; }',
+    )
+    const plan = prepare({
+      backend: 'wasm',
+      headers: [header],
+      plugins: [
+        {
+          name: 'reader',
+          symbols: ['read_value'],
+          optionalSymbols: ['missing'],
+          describe: () => ({ parameters: { out: { out: true } } }),
+          facade: {
+            factory: 'connect',
+            map: () => ({
+              group: 'data',
+              name: 'read',
+              returns: { out: 'out' },
+              error: 'nonzero',
+            }),
+          },
+        },
+      ],
+    })
+    const out = join(dir, 'out')
+    build(plan, out)
+    const { connect } = await import(join(out, 'index.js'))
+    const { data } = connect((status) => {
+      throw Error('status ' + status)
+    })
+    assert.equal(data.read(4), 8)
+    assert.throws(() => data.read(-1), /status -1/)
+  },
+)

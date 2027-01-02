@@ -1,9 +1,10 @@
 import { inputs } from './model.js'
 import type { Options } from './model.js'
-import type { Plugin } from './plugin.js'
+import type { FunctionDescription, Plugin } from './plugin.js'
 import { dirname, resolve } from 'node:path'
 import { declarations, declaration } from './headers.js'
 import { bind } from './binding.js'
+import { project } from './facade.js'
 import { ownership } from './handles.js'
 import { spans, constraints } from './checks.js'
 import { defineLibrary } from './config.js'
@@ -69,6 +70,13 @@ function select(names: string[], patterns?: string[]) {
   ]
 }
 
+/** Names visible to Clang after includes, defines and conditional compilation. */
+export function probeSymbols(plan: ReturnType<typeof prepare>) {
+  return [
+    ...declarations(plan.compiler, plan.include, plan.headers).functions.keys(),
+  ]
+}
+
 export function analyze(
   plan: ReturnType<typeof prepare>,
   editor?: { content: string; fileName: string },
@@ -91,11 +99,17 @@ export function analyze(
   ownership(ast, config.handles)
   const plugins = config.plugins ?? []
   const owners = new Map<string, Plugin>()
-  for (const plugin of plugins)
-    for (const symbol of plugin.symbols) {
+  const optional = new Set<string>()
+  for (const plugin of plugins) {
+    for (const symbol of plugin.optionalSymbols ?? []) optional.add(symbol)
+    for (const symbol of [
+      ...plugin.symbols,
+      ...(plugin.optionalSymbols ?? []),
+    ]) {
       if (owners.has(symbol)) throw Error('Multiple plugins claim ' + symbol)
       owners.set(symbol, plugin)
     }
+  }
   const direct = [...ast.functions.values()]
     .filter(({ loc, storageClass, inline }) => {
       const from = (loc.expansionLoc ?? loc).includedFrom
@@ -109,29 +123,54 @@ export function analyze(
     owners.size ? [...owners.keys()] : direct,
     config.include,
   )
-  if (!names.length) throw Error('No matching function declarations')
-  const api = names.map((name) => {
+  const availability = { available: [] as string[], missing: [] as string[] }
+  const descriptions: FunctionDescription[] = []
+  for (const name of names) {
+    if (optional.has(name) && !ast.functions.has(name)) {
+      availability.missing.push(name)
+      continue
+    }
     const fn = declaration(ast, name)
-    return bind(
-      fn,
-      ast,
-      owners.get(name)?.describe?.(fn),
-      config.backend === 'wasm',
-    )
-  })
+    const rule = owners.get(name)?.describe?.(fn) ?? {}
+    const binding = bind(fn, ast, rule, config.backend === 'wasm')
+    availability.available.push(name)
+    descriptions.push({ declaration: fn, rule, binding })
+  }
+  const api = descriptions.map((d) => d.binding)
+  if (!api.length && !availability.missing.length)
+    throw Error('No matching function declarations')
   spans(api, config.spans ?? [])
   // Validate symbolic references even for type-only consumers.
   for (const fn of api) constraints(fn)
   const extra = { js: '', types: '' }
-  if (config.generate?.convenience !== false)
-    for (const plugin of plugins) {
-      const selected = api.filter((f) => owners.get(f.name) === plugin)
-      if (!selected.length || !plugin.emit) continue
-      const code = plugin.emit(selected)
-      extra.js += code.js + '\n'
-      extra.types += code.types + '\n'
+  const facades: Record<string, typeof api> = {}
+  const exports = new Set(api.map((f) => f.name))
+  for (const plugin of plugins) {
+    const selected = api.filter((f) => owners.get(f.name) === plugin)
+    if (!selected.length) continue
+    if (plugin.facade) {
+      const { factory } = plugin.facade
+      if (exports.has(factory) || factory === 'createRequire')
+        throw Error('Duplicate factory ' + factory)
+      exports.add(factory)
+      const code = project(plugin.facade, selected)
+      Object.assign(facades, code.abi)
+      extra.js += code.js
+      extra.types += code.types
     }
-  return { api, extra, handles: [...(ast.handles?.values() ?? [])] }
+    if (!plugin.emit || config.generate?.convenience === false) continue
+    const code = plugin.emit(selected)
+    extra.js += code.js + '\n'
+    extra.types += code.types + '\n'
+  }
+  return {
+    api,
+    descriptions,
+    availability,
+    facades,
+    extra,
+    handles: [...(ast.handles?.values() ?? [])],
+  }
 }
 
 export function typescript(
@@ -188,5 +227,9 @@ export function typescript(
           : resultType) +
       ';\n'
   }
-  return { text: text + extra.types, extension: '.ts', mappings }
+  return {
+    text: text + extra.types || 'export {}\n',
+    extension: '.ts',
+    mappings,
+  }
 }
