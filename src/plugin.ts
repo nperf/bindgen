@@ -94,6 +94,32 @@ export interface Plugin extends BuildOptions {
   preamble?: string
   name: string
   symbols: string[]
+  /** Additional declarations to bind only when present in the headers. */
+  optionalSymbols?: string[]
+  facade?: Facade
   describe?(fn: CFunction): FunctionRule
   emit?(functions: readonly Binding[]): { js: string; types: string }
+}
+
+/** Resolved plugin input and output, reusable without rerunning the plugin. */
+export interface FunctionDescription {
+  declaration: CFunction
+  rule: FunctionRule
+  binding: Binding
+}
+
+export interface PublicFunction {
+  name: string
+  group: string
+  /** Supply this native handle through the factory's context callback. */
+  context?: string
+  /** Return the native result, discard it, or unwrap a scalar marked out. */
+  returns?: 'result' | 'void' | { out: string }
+  /** Forward matching integer status codes to the factory's error handler. */
+  error?: 'nonzero' | { atMost: number }
+}
+
+export interface Facade {
+  factory: string
+  map(fn: Binding): PublicFunction
 }

@@ -79,6 +79,40 @@ export default defineLibrary({
 - `includeDirs`, `libraryDirs`, `link`, `defines` and `frameworks` are combined from plugins and the project. A config can export an array of uniquely named libraries.
 - For programmatic builds use `prepare(config)`, `analyze(plan)`, `typescript(ir)` and `build(plan, outputDirectory)`. The CLI, runtime hook and editor mapper use the same analysis.
 
+### Function descriptions and optional declarations
+
+`analyze(plan).descriptions` contains one serializable `{ declaration, rule, binding }` per selected function. Use the declaration for the original C types, the rule to reuse a plugin's validation policy, and the binding for resolved parameters, extents and results. A second plugin can return a saved rule from `describe` when its parameter names and types agree. Analysis still checks it against the new header. Keep any C helpers required by predicates in the second plugin's preamble.
+
+Use `probeSymbols(plan)` for function names visible to Clang after processing includes and conditional declarations. No link step is performed. Add optional declarations to a plugin's `optionalSymbols` alongside required `symbols`. A missing optional declaration is omitted. A present declaration still has to pass validation. `analyze(plan).availability` lists the selected `available` and `missing` names. Builds using optional symbols also write `availability.json`. Check the linked library separately if exports can differ from its headers.
+
+### Mapping a native API to public calls
+
+A plugin can expose a named factory alongside the native functions. For example, given a borrowed handle `State *state` and a declaration `int read_value(State *state, int index, double *value)`, configure the handle as usual and add this plugin.
+
+```ts
+const readings: Plugin = {
+  name: 'readings',
+  symbols: ['read_value'],
+  describe: () => ({ parameters: { value: { out: true } } }),
+  facade: {
+    factory: 'connect',
+    map: () => ({
+      group: 'sensor',
+      name: 'read',
+      context: 'state',
+      returns: { out: 'value' },
+      error: 'nonzero',
+    }),
+  },
+}
+```
+
+Call `connect(() => state, status => { throw Error(String(status)) }).sensor.read(3)` to get a number. The generated factory takes a context getter when any mapping hides a borrowed handle, followed by a status handler when any mapping declares errors. The context type must agree across the factory. The getter runs once per mapped call requiring it.
+
+Use `returns: 'result'` (default) to keep the C result, `'void'` to discard it or `{ out: 'value' }` to unwrap one scalar output. Use `error: 'nonzero'` or `error: { atMost: -1000 }` to pass matching integer results to the handler. Throw in the handler to stop the call. Other statuses can be returned unchanged. Asynchronous registrations and owned handle creation cannot be projected.
+
+The same mapping generates JS, declarations and a public ABI file for each group, here `connect.sensor.json`. The original `abi.json` and native exports remain available. See [the executable example](test/facade.test.js).
+
 ### Direct header imports and caching
 
 Run direct header imports from the project root with the mapper's tsconfig beside the bindgen config. Only run trusted configs and native code.

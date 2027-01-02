@@ -3,7 +3,7 @@ import { callback } from './callbacks.js'
 import type { Binding, Argument, Role, Numeric, Declarations } from './model.js'
 import type { CFunction, FunctionRule } from './plugin.js'
 // C permits names that cannot be bindings in an ES module.
-const reserved = new Set(
+export const reserved = new Set(
   (
     'arguments await break case catch class const continue debugger default delete do ' +
     'else enum eval export extends false finally for function if implements import in ' +
