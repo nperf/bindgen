@@ -231,3 +231,7 @@ The nperf monorepo and the standalone examples use `@nperf/bindgen` as a develop
 | `bindgen-sdl` | Two direct SDL3 timer functions with one-shot and retained notifications from a native thread |
 
 The package root now exports the generator API. Import numerical functions from `@nperf/blas`, `@nperf/lapack` or `@nperf/fft` with a compatible provider installed.
+
+## License
+
+[MIT](LICENSE)
