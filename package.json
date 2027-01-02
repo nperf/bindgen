@@ -1,6 +1,7 @@
 {
   "name": "@nperf/bindgen",
   "version": "0.1.4",
+  "license": "MIT",
   "publishConfig": {
     "access": "public"
   },
